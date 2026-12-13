@@ -3,4 +3,5 @@
     <color name="colorPrimary">#10b981</color>
     <color name="colorPrimaryDark">#059669</color>
     <color name="colorAccent">#064e3b</color>
+    <color name="launcherBg">#0c0c0c</color>
 </resources>

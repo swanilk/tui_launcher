@@ -21,7 +21,7 @@ interface TouchToolbarProps {
   onOpenDefaultLauncher?: () => void;
 }
 
-export const TouchToolbar: React.FC<TouchToolbarProps> = ({
+export const TouchToolbar: React.FC<TouchToolbarProps> = React.memo(({
   theme,
   soundEnabled,
   onKeyPress,
@@ -85,4 +85,4 @@ export const TouchToolbar: React.FC<TouchToolbarProps> = ({
       ))}
     </div>
   );
-};
+});

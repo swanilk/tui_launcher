@@ -1,15 +1,21 @@
 package com.android.terminal.launcher;
 
 import android.app.Notification;
+import android.content.ComponentName;
+import android.content.Context;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
+import android.os.Build;
 import android.os.Bundle;
+import android.provider.Settings;
 import android.service.notification.NotificationListenerService;
 import android.service.notification.StatusBarNotification;
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 public class TuiNotificationListener extends NotificationListenerService {
@@ -20,9 +26,10 @@ public class TuiNotificationListener extends NotificationListenerService {
         void onNotificationsRefreshed(JSArray notifs);
     }
 
-    private static TuiNotificationListener instance;
-    private static NotificationCallback callback;
+    private static volatile TuiNotificationListener instance;
+    private static volatile NotificationCallback callback;
     private static final Map<String, JSObject> activeNotifications = new ConcurrentHashMap<>();
+    private static final Map<String, String> appLabelCache = new ConcurrentHashMap<>();
 
     @Override
     public void onCreate() {
@@ -57,19 +64,24 @@ public class TuiNotificationListener extends NotificationListenerService {
         return instance;
     }
 
-    public static void rebind(android.content.Context context) {
-        if (context == null) return;
-        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.N) {
+    public static boolean isNotificationAccessEnabled(Context context) {
+        if (context == null) return false;
+        try {
+            String flat = Settings.Secure.getString(context.getContentResolver(), "enabled_notification_listeners");
+            return flat != null && flat.contains(context.getPackageName());
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    public static void rebind(Context context) {
+        if (context == null || instance != null) return;
+        if (!isNotificationAccessEnabled(context)) return;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
             try {
-                requestRebind(new android.content.ComponentName(context, TuiNotificationListener.class));
+                requestRebind(new ComponentName(context, TuiNotificationListener.class));
             } catch (Exception ignored) {}
         }
-        try {
-            PackageManager pm = context.getPackageManager();
-            android.content.ComponentName cn = new android.content.ComponentName(context, TuiNotificationListener.class);
-            pm.setComponentEnabledSetting(cn, PackageManager.COMPONENT_ENABLED_STATE_DISABLED, PackageManager.DONT_KILL_APP);
-            pm.setComponentEnabledSetting(cn, PackageManager.COMPONENT_ENABLED_STATE_ENABLED, PackageManager.DONT_KILL_APP);
-        } catch (Exception ignored) {}
     }
 
     public static void setCallback(NotificationCallback cb) {
@@ -91,9 +103,15 @@ public class TuiNotificationListener extends NotificationListenerService {
         try {
             StatusBarNotification[] sbns = getActiveNotifications();
             if (sbns != null) {
+                Set<String> liveKeys = new HashSet<>(sbns.length);
                 for (StatusBarNotification sbn : sbns) {
-                    processNotification(sbn, false);
+                    if (sbn != null) {
+                        String key = sbn.getKey() != null ? sbn.getKey() : String.valueOf(sbn.getId());
+                        liveKeys.add(key);
+                        processNotification(sbn, false);
+                    }
                 }
+                activeNotifications.keySet().retainAll(liveKeys);
             }
         } catch (Exception ignored) {}
     }
@@ -151,12 +169,16 @@ public class TuiNotificationListener extends NotificationListenerService {
                 textChar = notification.tickerText;
             }
 
-            PackageManager pm = getPackageManager();
-            String appName = packageName;
-            try {
-                ApplicationInfo ai = pm.getApplicationInfo(packageName, 0);
-                appName = pm.getApplicationLabel(ai).toString();
-            } catch (Exception ignored) {}
+            String appName = appLabelCache.get(packageName);
+            if (appName == null) {
+                appName = packageName;
+                try {
+                    PackageManager pm = getPackageManager();
+                    ApplicationInfo ai = pm.getApplicationInfo(packageName, 0);
+                    appName = pm.getApplicationLabel(ai).toString();
+                } catch (Exception ignored) {}
+                appLabelCache.put(packageName, appName);
+            }
 
             String title = titleChar != null ? titleChar.toString().trim() : "";
             String message = textChar != null ? textChar.toString().trim() : "";

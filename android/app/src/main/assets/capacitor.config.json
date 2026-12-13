@@ -2,6 +2,7 @@
 	"appId": "com.android.terminal.launcher",
 	"appName": "Android Terminal Launcher",
 	"webDir": "dist",
+	"backgroundColor": "#0c0c0c",
 	"server": {
 		"androidScheme": "https"
 	}

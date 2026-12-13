@@ -31,7 +31,7 @@ interface TermTabProps {
   soundEnabled: boolean;
 }
 
-export const TermTab: React.FC<TermTabProps> = ({
+export const TermTab: React.FC<TermTabProps> = React.memo(({
   lines,
   theme,
   onRunQuickCommand,
@@ -124,4 +124,4 @@ export const TermTab: React.FC<TermTabProps> = ({
       </div>
     </div>
   );
-};
+});

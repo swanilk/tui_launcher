@@ -45,12 +45,21 @@ public class AppLauncherPlugin extends Plugin {
 
             List<ResolveInfo> pkgAppsList = pm.queryIntentActivities(mainIntent, 0);
 
-            // Sort alphabetically by app name
+            // Cache labels once so sorting doesn't call loadLabel(pm) O(N log N) times over Binder
+            java.util.Map<ResolveInfo, String> labelMap = new java.util.HashMap<>(pkgAppsList.size());
+            for (ResolveInfo ri : pkgAppsList) {
+                CharSequence cs = ri.loadLabel(pm);
+                labelMap.put(ri, cs != null ? cs.toString() : ri.activityInfo.packageName);
+            }
+
+            // Sort alphabetically by cached app name
             Collections.sort(pkgAppsList, new Comparator<ResolveInfo>() {
                 @Override
                 public int compare(ResolveInfo a, ResolveInfo b) {
-                    String labelA = a.loadLabel(pm).toString();
-                    String labelB = b.loadLabel(pm).toString();
+                    String labelA = labelMap.get(a);
+                    String labelB = labelMap.get(b);
+                    if (labelA == null) labelA = "";
+                    if (labelB == null) labelB = "";
                     return labelA.compareToIgnoreCase(labelB);
                 }
             });
@@ -68,7 +77,8 @@ public class AppLauncherPlugin extends Plugin {
                 seenPackages.add(pkgName);
 
                 // Exclude self from launcher app drawer if desired or keep it
-                String appName = ri.loadLabel(pm).toString();
+                String appName = labelMap.get(ri);
+                if (appName == null) appName = pkgName;
                 String activityName = ri.activityInfo.name;
 
                 boolean isSystem = false;
@@ -839,12 +849,14 @@ public class AppLauncherPlugin extends Plugin {
         new Thread(() -> {
             try {
                 if (TuiNotificationListener.getInstance() == null) {
-                    TuiNotificationListener.rebind(getContext());
-                    for (int i = 0; i < 5; i++) {
-                        try {
-                            Thread.sleep(100);
-                        } catch (InterruptedException ignored) {}
-                        if (TuiNotificationListener.getInstance() != null) break;
+                    if (TuiNotificationListener.isNotificationAccessEnabled(getContext())) {
+                        TuiNotificationListener.rebind(getContext());
+                        for (int i = 0; i < 3; i++) {
+                            try {
+                                Thread.sleep(100);
+                            } catch (InterruptedException ignored) {}
+                            if (TuiNotificationListener.getInstance() != null) break;
+                        }
                     }
                 }
 

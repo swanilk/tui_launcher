@@ -48,7 +48,7 @@ interface AppsTabProps {
   soundEnabled: boolean;
 }
 
-export const AppsTab: React.FC<AppsTabProps> = ({
+export const AppsTab: React.FC<AppsTabProps> = React.memo(({
   theme,
   apps,
   onOpenApp,
@@ -533,5 +533,5 @@ export const AppsTab: React.FC<AppsTabProps> = ({
       </div>
     </div>
   );
-};
+});
 

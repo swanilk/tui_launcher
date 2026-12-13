@@ -41,7 +41,7 @@ interface NotifsTabProps {
   onOpenAccessSettings?: () => void;
 }
 
-export const NotifsTab: React.FC<NotifsTabProps> = ({
+export const NotifsTab: React.FC<NotifsTabProps> = React.memo(({
   theme,
   notifications,
   onDismissNotification,
@@ -751,4 +751,4 @@ export const NotifsTab: React.FC<NotifsTabProps> = ({
       </div>
     </div>
   );
-};
+});

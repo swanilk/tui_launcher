@@ -52,7 +52,7 @@ interface StatusBarProps {
   onOpenDefaultLauncherModal?: () => void;
 }
 
-export const StatusBar: React.FC<StatusBarProps> = ({
+export const StatusBar: React.FC<StatusBarProps> = React.memo(({
   theme,
   config,
   batteryLevel,
@@ -327,4 +327,4 @@ export const StatusBar: React.FC<StatusBarProps> = ({
       </div>
     </header>
   );
-};
+});

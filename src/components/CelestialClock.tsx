@@ -141,16 +141,33 @@ export interface CelestialDateTimeSectionProps {
  * 24-Hour Date, Day & Time Bar
  * Styled at 90% width directly below the top Apps/Notifs/Term navigation.
  */
-export const CelestialDateTimeSection: React.FC<CelestialDateTimeSectionProps> = ({
+export const CelestialDateTimeSection: React.FC<CelestialDateTimeSectionProps> = React.memo(({
   theme,
   config,
   onOpenModal,
 }) => {
-  const [now, setNow] = useState(new Date());
+  const [now, setNow] = useState(() => new Date());
 
   useEffect(() => {
-    const timer = setInterval(() => setNow(new Date()), 1000);
-    return () => clearInterval(timer);
+    let timer: ReturnType<typeof setInterval> | null = null;
+    const startTimer = () => {
+      if (timer) clearInterval(timer);
+      if (!document.hidden) {
+        timer = setInterval(() => setNow(new Date()), 1000);
+      }
+    };
+    const handleVisibility = () => {
+      if (!document.hidden) {
+        setNow(new Date());
+      }
+      startTimer();
+    };
+    startTimer();
+    document.addEventListener('visibilitychange', handleVisibility);
+    return () => {
+      if (timer) clearInterval(timer);
+      document.removeEventListener('visibilitychange', handleVisibility);
+    };
   }, []);
 
   const hours = now.getHours();
@@ -218,7 +235,7 @@ export const CelestialDateTimeSection: React.FC<CelestialDateTimeSectionProps> =
       </div>
     </section>
   );
-};
+});
 
 export const StatusBarClockPill: React.FC<StatusBarClockPillProps> = ({
   theme,

@@ -340,7 +340,7 @@ interface CommandLineProps {
   onOpenThemeModal: () => void;
 }
 
-export const CommandLine: React.FC<CommandLineProps> = ({
+export const CommandLine: React.FC<CommandLineProps> = React.memo(({
   theme,
   config,
   apps,
@@ -1639,4 +1639,4 @@ export const CommandLine: React.FC<CommandLineProps> = ({
       </div>
     </div>
   );
-};
+});

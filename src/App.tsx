@@ -270,35 +270,52 @@ export default function App() {
 
   const [isNotificationAccessGranted, setIsNotificationAccessGranted] = useState(true);
   const [isSyncingNotifications, setIsSyncingNotifications] = useState(false);
+  const lastResumeSyncRef = useRef<number>(0);
 
   // Synchronize notifications from native Android NotificationListenerService
-  const handleSyncNotifications = useCallback(async () => {
-    setIsSyncingNotifications(true);
+  const handleSyncNotifications = useCallback(async (silent: boolean = false) => {
+    if (!silent) {
+      setIsSyncingNotifications(true);
+    }
     try {
       if (isNativeAndroidApp()) {
-        const granted = await isNativeNotificationAccessGranted();
+        const [granted, nativeNotifs] = await Promise.all([
+          isNativeNotificationAccessGranted(),
+          getNativeActiveNotifications(),
+        ]);
         setIsNotificationAccessGranted(granted);
 
-        const nativeNotifs = await getNativeActiveNotifications();
         if (nativeNotifs && nativeNotifs.length > 0) {
           setNotifications((prev) => {
             const incomingIds = new Set(nativeNotifs.map((n) => n.id));
             const retained = prev.filter((n) => !incomingIds.has(n.id));
-            return [...nativeNotifs, ...retained];
+            const next = [...nativeNotifs, ...retained];
+            if (
+              prev.length === next.length &&
+              prev.every((p, idx) => {
+                const n = next[idx];
+                return p.id === n.id && p.timestamp === n.timestamp && p.title === n.title && p.message === n.message;
+              })
+            ) {
+              return prev;
+            }
+            return next;
           });
         }
       }
     } catch (err) {
       console.warn('handleSyncNotifications error:', err);
     } finally {
-      setIsSyncingNotifications(false);
+      if (!silent) {
+        setIsSyncingNotifications(false);
+      }
     }
   }, []);
 
   // Real-time Android notification listener subscription
   useEffect(() => {
     if (isNativeAndroidApp()) {
-      handleSyncNotifications();
+      handleSyncNotifications(true);
 
       const unsubscribe = subscribeToNativeNotifications(
         (newNotif) => {
@@ -309,7 +326,18 @@ export default function App() {
         },
         (refreshedNotifs) => {
           if (refreshedNotifs && refreshedNotifs.length > 0) {
-            setNotifications(refreshedNotifs);
+            setNotifications((prev) => {
+              if (
+                prev.length === refreshedNotifs.length &&
+                prev.every((p, idx) => {
+                  const n = refreshedNotifs[idx];
+                  return p.id === n.id && p.timestamp === n.timestamp && p.title === n.title && p.message === n.message;
+                })
+              ) {
+                return prev;
+              }
+              return refreshedNotifs;
+            });
           }
         }
       );
@@ -320,24 +348,25 @@ export default function App() {
     }
   }, [handleSyncNotifications]);
 
-  // Re-sync notifications when switching to notifs tab or returning from Settings
+  // Re-sync notifications when switching to notifs tab or returning from another app
   useEffect(() => {
     if (activeTab === 'notifs' && isNativeAndroidApp()) {
-      handleSyncNotifications();
+      handleSyncNotifications(true);
     }
   }, [activeTab, handleSyncNotifications]);
 
   useEffect(() => {
     const handleResume = () => {
       if (document.visibilityState === 'visible' && isNativeAndroidApp()) {
-        handleSyncNotifications();
+        const now = Date.now();
+        if (now - lastResumeSyncRef.current < 800) return;
+        lastResumeSyncRef.current = now;
+        handleSyncNotifications(true);
       }
     };
     document.addEventListener('visibilitychange', handleResume);
-    window.addEventListener('focus', handleResume);
     return () => {
       document.removeEventListener('visibilitychange', handleResume);
-      window.removeEventListener('focus', handleResume);
     };
   }, [handleSyncNotifications]);
 
@@ -644,8 +673,14 @@ Press [Tab] anytime for auto-completion.`,
     ],
   }), [batteryLevel, isCharging, powerSaver]);
 
-  // 14. Timer countdown worker loop
+  // 14. Timer countdown worker loop (only active when at least one timer is running)
+  const hasRunningTimers = useMemo(
+    () => timers.some((t) => t.isRunning && t.remainingSeconds > 0),
+    [timers]
+  );
+
   useEffect(() => {
+    if (!hasRunningTimers) return;
     const interval = setInterval(() => {
       setTimers((prevTimers) => {
         if (prevTimers.length === 0) return prevTimers;
@@ -675,7 +710,7 @@ Press [Tab] anytime for auto-completion.`,
     }, 1000);
 
     return () => clearInterval(interval);
-  }, []);
+  }, [hasRunningTimers]);
 
   // Global keyboard shortcuts for tab navigation (Ctrl+1, Ctrl+2, Ctrl+3)
   useEffect(() => {
@@ -851,7 +886,7 @@ Press [Tab] anytime for auto-completion.`,
   }, [handleExecuteCommand]);
 
   // 16. Touch Bar Key Injection
-  const handleTouchKeyPress = (key: string) => {
+  const handleTouchKeyPress = useCallback((key: string) => {
     if (key === 'Escape') {
       setActiveNanoModal(null);
       setIsThemeModalOpen(false);
@@ -878,12 +913,56 @@ Press [Tab] anytime for auto-completion.`,
       inputEl.value = current + key;
       inputEl.dispatchEvent(new Event('input', { bubbles: true }));
     }
-  };
+  }, []);
+
+  const handleClearTerminal = useCallback(() => setLines([]), []);
+  const handleToggleSound = useCallback(
+    () => setConfig((prev) => ({ ...prev, soundEnabled: !prev.soundEnabled })),
+    []
+  );
+  const handleToggleCrt = useCallback(
+    () => setConfig((prev) => ({ ...prev, crtEffect: !prev.crtEffect })),
+    []
+  );
+  const handleOpenThemeModal = useCallback(() => setIsThemeModalOpen(true), []);
+  const handleOpenHistoryModal = useCallback(() => setIsHistoryModalOpen(true), []);
+  const handleOpenBatteryModal = useCallback(() => setIsBatteryModalOpen(true), []);
+  const handleOpenClockModal = useCallback(() => setIsClockModalOpen(true), []);
+  const handleOpenDefaultLauncherModal = useCallback(() => setIsDefaultLauncherModalOpen(true), []);
+  const handleSelectTab = useCallback((tab: MainTabType) => switchTab(tab), [switchTab]);
+  const handleOpenAppsTab = useCallback(() => switchTab('apps'), [switchTab]);
+  const handleOpenNotifsTab = useCallback(() => switchTab('notifs'), [switchTab]);
+  const handleRunHelp = useCallback(() => executeCommandRef.current('help'), []);
+  const handleSyncAppsTrigger = useCallback(() => {
+    handleSyncNativeApps();
+  }, [handleSyncNativeApps]);
+  const handleToggleFavorite = useCallback((appId: string) => {
+    setApps((prev) => prev.map((a) => (a.id === appId ? { ...a, favorite: !a.favorite } : a)));
+  }, []);
+  const handleUninstallApp = useCallback((app: AndroidApp) => {
+    executeCommandRef.current(`uninstall "${app.name}"`);
+  }, []);
+  const handleDismissNotification = useCallback((id: string) => {
+    dismissNativeNotification(id);
+    setNotifications((prev) => prev.filter((n) => n.id !== id));
+  }, []);
+  const handleClearAllNotifications = useCallback(() => {
+    setNotifications([]);
+  }, []);
+  const handleAddNotification = useCallback((notif: AppNotification) => {
+    setNotifications((prev) => [notif, ...prev]);
+  }, []);
+  const handleManualSyncNotifications = useCallback(() => {
+    return handleSyncNotifications(false);
+  }, [handleSyncNotifications]);
 
   // Font class & size
-  const fontStyleObj = {
-    fontFamily: `${config.fontFamily}, monospace`,
-  };
+  const fontStyleObj = useMemo(
+    () => ({
+      fontFamily: `${config.fontFamily}, monospace`,
+    }),
+    [config.fontFamily]
+  );
 
   const fontSizeClass = {
     xs: 'text-xs',
@@ -913,6 +992,7 @@ Press [Tab] anytime for auto-completion.`,
           opacity: 1,
           zIndex: 10,
           pointerEvents: 'auto',
+          willChange: isTabTransitioning ? 'transform, opacity' : 'auto',
           transition: isTabTransitioning
             ? 'transform 320ms cubic-bezier(0.22, 1, 0.36, 1), opacity 240ms ease'
             : 'none',
@@ -925,6 +1005,7 @@ Press [Tab] anytime for auto-completion.`,
           opacity: 0,
           zIndex: 5,
           pointerEvents: 'none',
+          willChange: 'transform, opacity',
           transition: 'transform 320ms cubic-bezier(0.22, 1, 0.36, 1), opacity 240ms ease',
         };
       }
@@ -935,6 +1016,7 @@ Press [Tab] anytime for auto-completion.`,
         zIndex: 0,
         pointerEvents: 'none',
         visibility: 'hidden',
+        willChange: 'auto',
       };
     },
     [activeTab, prevTab, isTabTransitioning, slideDirection]
@@ -985,16 +1067,16 @@ Press [Tab] anytime for auto-completion.`,
           bluetoothState={bluetoothState}
           hotspotState={hotspotState}
           activeTab={activeTab}
-          onSelectTab={(tab) => switchTab(tab)}
+          onSelectTab={handleSelectTab}
           appsCount={apps.length}
           notifsCount={notifications.length}
           termLinesCount={lines.length}
-          onToggleSound={() => setConfig((prev) => ({ ...prev, soundEnabled: !prev.soundEnabled }))}
-          onToggleCrt={() => setConfig((prev) => ({ ...prev, crtEffect: !prev.crtEffect }))}
-          onOpenThemeModal={() => setIsThemeModalOpen(true)}
-          onOpenBatteryModal={() => setIsBatteryModalOpen(true)}
-          onOpenClockModal={() => setIsClockModalOpen(true)}
-          onOpenDefaultLauncherModal={() => setIsDefaultLauncherModalOpen(true)}
+          onToggleSound={handleToggleSound}
+          onToggleCrt={handleToggleCrt}
+          onOpenThemeModal={handleOpenThemeModal}
+          onOpenBatteryModal={handleOpenBatteryModal}
+          onOpenClockModal={handleOpenClockModal}
+          onOpenDefaultLauncherModal={handleOpenDefaultLauncherModal}
         />
       )}
 
@@ -1002,7 +1084,7 @@ Press [Tab] anytime for auto-completion.`,
       <CelestialDateTimeSection
         theme={currentTheme}
         config={config}
-        onOpenModal={() => setIsClockModalOpen(true)}
+        onOpenModal={handleOpenClockModal}
       />
 
       {/* Main Tab Content View: Apps, Notifs, Term (Smooth Directional Swipe Transitions) */}
@@ -1029,7 +1111,7 @@ Press [Tab] anytime for auto-completion.`,
         <div className="relative w-full h-full flex-1 min-h-0 overflow-hidden">
           {/* APPS TAB LAYER */}
           <div
-            className="absolute inset-0 w-full h-full flex flex-col min-h-0 overflow-hidden will-change-transform"
+            className="absolute inset-0 w-full h-full flex flex-col min-h-0 overflow-hidden"
             style={getTabLayerStyle('apps')}
           >
             <AppsTab
@@ -1037,44 +1119,31 @@ Press [Tab] anytime for auto-completion.`,
               apps={apps}
               onOpenApp={handleLaunchApp}
               onRunCommand={handleExecuteCommand}
-              onSyncApps={() => { handleSyncNativeApps(); }}
+              onSyncApps={handleSyncAppsTrigger}
               isSyncing={isSyncingApps}
-              onToggleFavorite={(appId) => {
-                setApps((prev) =>
-                  prev.map((a) => (a.id === appId ? { ...a, favorite: !a.favorite } : a))
-                );
-              }}
-              onUninstallApp={(app) => {
-                handleExecuteCommand(`uninstall "${app.name}"`);
-              }}
-              onOpenDefaultLauncherModal={() => setIsDefaultLauncherModalOpen(true)}
+              onToggleFavorite={handleToggleFavorite}
+              onUninstallApp={handleUninstallApp}
+              onOpenDefaultLauncherModal={handleOpenDefaultLauncherModal}
               soundEnabled={config.soundEnabled}
             />
           </div>
 
           {/* NOTIFS TAB LAYER */}
           <div
-            className="absolute inset-0 w-full h-full flex flex-col min-h-0 overflow-hidden will-change-transform"
+            className="absolute inset-0 w-full h-full flex flex-col min-h-0 overflow-hidden"
             style={getTabLayerStyle('notifs')}
           >
             <NotifsTab
               theme={currentTheme}
               notifications={notifications}
-              onDismissNotification={(id) => {
-                dismissNativeNotification(id);
-                setNotifications((prev) => prev.filter((n) => n.id !== id));
-              }}
-              onClearAllNotifications={() => {
-                setNotifications([]);
-              }}
-              onAddNotification={(notif) => {
-                setNotifications((prev) => [notif, ...prev]);
-              }}
+              onDismissNotification={handleDismissNotification}
+              onClearAllNotifications={handleClearAllNotifications}
+              onAddNotification={handleAddNotification}
               onRunCommand={handleExecuteCommand}
               onOpenApp={handleLaunchApp}
               apps={apps}
               soundEnabled={config.soundEnabled}
-              onSyncNotifications={handleSyncNotifications}
+              onSyncNotifications={handleManualSyncNotifications}
               isSyncing={isSyncingNotifications}
               isAccessGranted={isNotificationAccessGranted}
               onOpenAccessSettings={openNativeNotificationAccessSettings}
@@ -1083,7 +1152,7 @@ Press [Tab] anytime for auto-completion.`,
 
           {/* TERM TAB LAYER */}
           <div
-            className="absolute inset-0 w-full h-full flex flex-col min-h-0 overflow-hidden will-change-transform"
+            className="absolute inset-0 w-full h-full flex flex-col min-h-0 overflow-hidden"
             style={getTabLayerStyle('term')}
           >
             <TermTab
@@ -1091,7 +1160,7 @@ Press [Tab] anytime for auto-completion.`,
               theme={currentTheme}
               onRunQuickCommand={handleExecuteCommand}
               onOpenApp={handleLaunchApp}
-              onClearTerminal={() => setLines([])}
+              onClearTerminal={handleClearTerminal}
               apps={apps}
               soundEnabled={config.soundEnabled}
             />
@@ -1113,9 +1182,9 @@ Press [Tab] anytime for auto-completion.`,
           hotspotState={hotspotState}
           history={history}
           onSubmit={handleExecuteCommand}
-          onClear={() => setLines([])}
-          onOpenHistorySearch={() => setIsHistoryModalOpen(true)}
-          onOpenThemeModal={() => setIsThemeModalOpen(true)}
+          onClear={handleClearTerminal}
+          onOpenHistorySearch={handleOpenHistoryModal}
+          onOpenThemeModal={handleOpenThemeModal}
         />
 
         {/* Bottom Mobile / Touch Keyboard Bar */}
@@ -1124,13 +1193,13 @@ Press [Tab] anytime for auto-completion.`,
             theme={currentTheme}
             soundEnabled={config.soundEnabled}
             onKeyPress={handleTouchKeyPress}
-            onClear={() => setLines([])}
-            onOpenApps={() => switchTab('apps')}
-            onOpenThemes={() => setIsThemeModalOpen(true)}
-            onOpenHelp={() => handleExecuteCommand('help')}
-            onOpenNotifications={() => switchTab('notifs')}
-            onOpenBattery={() => setIsBatteryModalOpen(true)}
-            onOpenDefaultLauncher={() => setIsDefaultLauncherModalOpen(true)}
+            onClear={handleClearTerminal}
+            onOpenApps={handleOpenAppsTab}
+            onOpenThemes={handleOpenThemeModal}
+            onOpenHelp={handleRunHelp}
+            onOpenNotifications={handleOpenNotifsTab}
+            onOpenBattery={handleOpenBatteryModal}
+            onOpenDefaultLauncher={handleOpenDefaultLauncherModal}
           />
         )}
       </div>
@@ -1215,14 +1284,16 @@ Press [Tab] anytime for auto-completion.`,
       )}
 
       {/* Default Launcher Setup Wizard & PWA Home App Modal */}
-      <DefaultLauncherModal
-        isOpen={isDefaultLauncherModalOpen}
-        onClose={() => setIsDefaultLauncherModalOpen(false)}
-        theme={currentTheme}
-        config={config}
-        onUpdateConfig={(updates) => setConfig((prev) => ({ ...prev, ...updates }))}
-        soundEnabled={config.soundEnabled}
-      />
+      {isDefaultLauncherModalOpen && (
+        <DefaultLauncherModal
+          isOpen={isDefaultLauncherModalOpen}
+          onClose={() => setIsDefaultLauncherModalOpen(false)}
+          theme={currentTheme}
+          config={config}
+          onUpdateConfig={(updates) => setConfig((prev) => ({ ...prev, ...updates }))}
+          soundEnabled={config.soundEnabled}
+        />
+      )}
 
       {/* Matrix Digital Rain Screensaver */}
       {isMatrixActive && <MatrixScreen onExit={() => setIsMatrixActive(false)} />}
